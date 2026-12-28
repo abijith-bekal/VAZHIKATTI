@@ -105,6 +105,29 @@ jobs:
             fi
           fi
 
+      - name: Restore Firebase google-services.json
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using committed app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret"
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON secret"
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "::error::app/google-services.json is missing! Commit app/google-services.json or add GOOGLE_SERVICES_JSON / GOOGLE_SERVICES_JSON_BASE64 to GitHub repository secrets."
+            exit 1
+          fi
+          grep -q '"mobilesdk_app_id"' app/google-services.json || {
+            echo "::error::app/google-services.json appears invalid (missing mobilesdk_app_id)."
+            exit 1
+          }
+
       - name: Restore debug keystore
         shell: bash
         env:
@@ -148,9 +171,21 @@ jobs:
             /tmp/gradle-9.3.1/bin/gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
           fi
 
-      - name: Show built APK files
+      - name: Verify APK contains Firebase configuration
         shell: bash
-        run: ls -lh app/build/outputs/apk/debug/
+        run: |
+          ls -lh app/build/outputs/apk/debug/
+          python3 -c "
+          import glob, sys, zipfile
+          apks = glob.glob('app/build/outputs/apk/debug/*.apk')
+          if not apks:
+              sys.exit('No debug APK found!')
+          with zipfile.ZipFile(apks[0]) as z:
+              arsc = z.read('resources.arsc')
+              if b'google_app_id' not in arsc:
+                  sys.exit('ERROR: google_app_id is missing from APK resources.arsc!')
+              print('Verified Firebase resources packaged in', apks[0])
+          "
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4

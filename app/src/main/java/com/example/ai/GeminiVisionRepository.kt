@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.util.Log
 import com.example.data.MonitoringMode
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -183,11 +184,29 @@ class GeminiVisionRepository(private val context: Context) {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
+    private fun ensureFirebaseInitialized(): Boolean {
+        return try {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context) != null
+            } else {
+                true
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "FirebaseApp.initializeApp failed", e)
+            false
+        }
+    }
+
     suspend fun analyzeFrame(
         bitmap: Bitmap,
         mode: MonitoringMode,
         forceSpeak: Boolean = false
     ): AiCallResult<VisionAnalysisResult> {
+        if (!ensureFirebaseInitialized()) {
+            return AiCallResult.Error(
+                message = "Firebase is not configured in this APK. Make sure app/google-services.json is included when building the app."
+            )
+        }
         if (!isNetworkAvailable()) {
             return AiCallResult.Error(
                 message = "No internet connection. Frame monitoring paused to avoid failed uploads.",
@@ -270,6 +289,11 @@ class GeminiVisionRepository(private val context: Context) {
         latestFrame: Bitmap?,
         onStreamingDelta: (String) -> Unit = {}
     ): AiCallResult<String> {
+        if (!ensureFirebaseInitialized()) {
+            return AiCallResult.Error(
+                message = "Firebase is not configured in this APK. Make sure app/google-services.json is included when building the app."
+            )
+        }
         if (!isNetworkAvailable()) {
             return AiCallResult.Error(
                 message = "Internet is unavailable. Please check your mobile data or Wi-Fi connection.",
