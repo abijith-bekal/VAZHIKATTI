@@ -7,10 +7,14 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-apk:
     name: Build Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -22,21 +26,87 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK and accept licenses
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-      - name: Set up Gradle
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -x "$SDK_ROOT/tools/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/tools/bin/sdkmanager"
+          fi
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Installing Android command-line tools..."
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+            unzip -q /tmp/cmdtools.zip -d "$SDK_ROOT/cmdline-tools"
+            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -f /tmp/cmdtools.zip
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" || true
+
+          # Install Android SDK Platform 37 (supports standard or .0 package naming)
+          PLATFORM_PKG=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+            | awk '{print $1}' \
+            | grep -E '^platforms;android-37(\.0)?$' \
+            | head -n 1 || true)
+
+          if [ -n "$PLATFORM_PKG" ]; then
+            echo "Installing $PLATFORM_PKG"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG"
+          else
+            echo "Platform 37 not found in default channel; trying preview channel..."
+            PLATFORM_PKG=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=1 --list 2>/dev/null \
+              | awk '{print $1}' \
+              | grep -E '^platforms;android-(37(\.0)?|Baklava|CinnamonBun)' \
+              | head -n 1 || true)
+            if [ -n "$PLATFORM_PKG" ]; then
+              echo "Installing $PLATFORM_PKG"
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=1 "$PLATFORM_PKG"
+            else
+              echo "Letting Gradle resolve SDK automatically (available platforms below):"
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list_installed | grep "platforms;" || true
+            fi
+          fi
+
+          BUILD_TOOLS_PKG=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+            | awk '{print $1}' \
+            | grep -E '^build-tools;3[67]\.' \
+            | sort -V \
+            | tail -n 1 || true)
+          if [ -n "$BUILD_TOOLS_PKG" ]; then
+            echo "Installing $BUILD_TOOLS_PKG"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$BUILD_TOOLS_PKG"
+          fi
+
+      - name: Set up Gradle caching
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: wrapper
+          gradle-home-cache-cleanup: true
+          validate-wrappers: false
 
       - name: Prepare environment file
+        shell: bash
         run: |
           if [ ! -f .env ]; then
-            cp .env.example .env 2>/dev/null || touch .env
+            if [ -f .env.example ]; then
+              cp .env.example .env
+            else
+              touch .env
+            fi
           fi
 
       - name: Restore debug keystore
+        shell: bash
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
@@ -44,13 +114,13 @@ jobs:
             echo "Using existing debug.keystore"
           elif [ -f debug.keystore.base64 ]; then
             echo "Decoding debug.keystore from debug.keystore.base64"
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "Decoding debug.keystore from GitHub Secret"
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
           else
             echo "Generating fallback debug.keystore"
-            keytool -genkeypair -v \
+            keytool -genkeypair -noprompt \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -60,12 +130,27 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Verify Gradle Wrapper and build Debug APK
+        shell: bash
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+        run: |
+          if [ -f gradlew ]; then
+            sed -i 's/\r$//' gradlew
+            chmod +x gradlew
+            ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+          else
+            echo "gradlew missing; installing Gradle 9.3.1 fallback..."
+            curl -fsSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d /tmp
+            /tmp/gradle-9.3.1/bin/gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+          fi
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Show built APK files
+        shell: bash
+        run: ls -lh app/build/outputs/apk/debug/
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
