@@ -1,0 +1,6 @@
+{
+  "name": "PiSight",
+  "description": "Accessible companion app for Raspberry Pi Gemini Smart Glasses featuring BLE control, Wi-Fi hotspot provisioning, RTSP live video streaming, continuous background Gemini monitoring, and TTS audio feedback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

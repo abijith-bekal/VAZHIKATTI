@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">PiSight</string>
+    <string name="permission_title">Allow Camera Access</string>
+    <string name="permission_body">PiSight watches your live camera feed with Gemini AI to describe your surroundings, read signs aloud, and answer your questions in real time.</string>
+    <string name="btn_allow_camera">Enable Camera</string>
+    <string name="btn_open_settings">Open Settings</string>
+    <string name="btn_start">Start Monitoring</string>
+    <string name="btn_pause">Pause Monitoring</string>
+    <string name="btn_describe">Describe Now</string>
+    <string name="btn_ask_voice">Ask by Voice</string>
+    <string name="cd_flip_camera">Switch between front and back camera</string>
+    <string name="cd_settings">Open monitoring settings</string>
+    <string name="cd_history">View recent descriptions</string>
+    <string name="cd_stop_speech">Stop speaking</string>
+    <string name="cd_replay">Replay description</string>
+</resources>
