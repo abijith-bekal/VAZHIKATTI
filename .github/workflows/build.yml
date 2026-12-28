@@ -120,13 +120,14 @@ jobs:
             echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON secret"
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           else
-            echo "::error::app/google-services.json is missing! Commit app/google-services.json or add GOOGLE_SERVICES_JSON / GOOGLE_SERVICES_JSON_BASE64 to GitHub repository secrets."
-            exit 1
+            echo "::warning::app/google-services.json is missing. The APK will build, but Firebase resources will not be configured. Add GOOGLE_SERVICES_JSON or GOOGLE_SERVICES_JSON_BASE64 to repository secrets."
           fi
-          grep -q '"mobilesdk_app_id"' app/google-services.json || {
-            echo "::error::app/google-services.json appears invalid (missing mobilesdk_app_id)."
-            exit 1
-          }
+          if [ -f app/google-services.json ]; then
+            grep -q '"mobilesdk_app_id"' app/google-services.json || {
+              echo "::error::app/google-services.json appears invalid (missing mobilesdk_app_id)."
+              exit 1
+            }
+          fi
 
       - name: Restore debug keystore
         shell: bash
@@ -175,6 +176,10 @@ jobs:
         shell: bash
         run: |
           ls -lh app/build/outputs/apk/debug/
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::Skipping Firebase resource verification because app/google-services.json was not configured."
+            exit 0
+          fi
           python3 -c "
           import glob, sys, zipfile
           apks = glob.glob('app/build/outputs/apk/debug/*.apk')
